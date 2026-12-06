@@ -140,49 +140,92 @@ function App() {
     const params = new URLSearchParams(window.location.search)
     const codeFromLink = params.get('join')
 
-    if (codeFromLink) {
-      setJoinCode(codeFromLink)
-      setScreen('join')
-      return
-    }
-
     try {
       const saved = localStorage.getItem('decs_current_event')
 
       if (saved) {
         const parsed = JSON.parse(saved)
 
-        if (parsed.userId === authUserId) {
+        if (
+          parsed.userId === authUserId &&
+          (!codeFromLink || parsed.event?.join_code === codeFromLink)
+        ) {
           setCurrentEvent(parsed.event)
           setCurrentParticipant(parsed.participant)
           setScreen('event')
+
+          if (codeFromLink) {
+            window.history.replaceState(
+              {},
+              '',
+              window.location.pathname
+            )
+          }
+
+          return
         }
       }
-    } catch {
-      localStorage.removeItem('decs_current_event')
+    } catch (e) {
+      console.error('Could not restore saved event:', e)
+    }
+
+    if (codeFromLink) {
+      setJoinCode(codeFromLink)
+      setScreen('join')
     }
   }, [authReady, authUserId])
 
-  // Reload participants and draw status
+  // Automatically check draw status and load private match
   useEffect(() => {
     if (!authReady || !authUserId || !currentEvent?.id) return
 
     let mounted = true
+    let checking = false
 
-    async function loadEventData() {
-      const { data: status, error: statusError } =
-        await supabase.rpc('get_draw_status', {
-          p_event_id: currentEvent.id
-        })
+    async function checkDrawStatus() {
+      if (checking) return
 
-      if (!mounted) return
+      checking = true
 
-      if (statusError) {
-        console.error('Could not check draw status:', statusError.message)
-      } else {
+      try {
+        const { data: status, error: statusError } =
+          await supabase.rpc('get_draw_status', {
+            p_event_id: currentEvent.id
+          })
+
+        if (!mounted) return
+
+        if (statusError) {
+          console.error('Could not check draw status:', statusError.message)
+          return
+        }
+
         setDrawDone(status === true)
-      }
 
+        if (status === true) {
+          const { data, error: matchError } =
+            await supabase.rpc('get_my_secret_santa', {
+              p_event_id: currentEvent.id
+            })
+
+          if (!mounted) return
+
+          if (matchError) {
+            console.error('Could not load your match:', matchError.message)
+          } else if (data && data.length > 0) {
+            setMyMatch(data[0].receiver_name)
+          }
+        } else {
+          setMyMatch('')
+        }
+      } catch (e) {
+        console.error('Draw status check failed:', e.message)
+      } finally {
+        checking = false
+      }
+    }
+
+    async function loadParticipants() {
       const { data, error: loadError } = await supabase
         .from('participants')
         .select('id, name, role, created_at')
@@ -198,10 +241,14 @@ function App() {
       }
     }
 
-    loadEventData()
+    checkDrawStatus()
+    loadParticipants()
+
+    const interval = setInterval(checkDrawStatus, 4000)
 
     return () => {
       mounted = false
+      clearInterval(interval)
     }
   }, [authReady, authUserId, currentEvent?.id])
 
@@ -214,6 +261,12 @@ function App() {
         event,
         participant
       })
+    )
+
+    window.history.replaceState(
+      {},
+      '',
+      window.location.pathname
     )
 
     setCurrentEvent(event)
