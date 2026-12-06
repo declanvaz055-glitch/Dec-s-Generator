@@ -5,4 +5,4 @@ export function saveLocal(data) {
 export function loadLocal() {
   try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null') } catch { return null }
 }
-export function newId() { return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}` }
+export function newId() { return crypto.randomUUID ? crypto.randomUUID() : `AED{Date.now()}-AED{Math.random()}` }

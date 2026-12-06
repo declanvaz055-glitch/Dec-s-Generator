@@ -1,160 +1,1356 @@
-import React, { useEffect, useMemo, useState } from 'react'
-import { Gift, Snowflake, Plus, Trash2, Shuffle, Lock, Unlock, Cloud, Copy, ExternalLink, Heart, PartyPopper, UserRound, Save, RefreshCw, AlertTriangle, Check, Eye, EyeOff, Github, ShoppingBag, Link as LinkIcon } from 'lucide-react'
+
+import React, { useEffect, useState } from 'react'
+import {
+  Gift,
+  Snowflake,
+  Plus,
+  Users,
+  Copy,
+  LogIn,
+  Lock,
+  Check,
+  AlertTriangle,
+  Heart,
+  UserRound,
+  ArrowLeft,
+  RefreshCw,
+  Trash2,
+  Pencil,
+  ExternalLink
+} from 'lucide-react'
+
+import { supabase } from './lib/supabase'
 import Snow from './components/Snow'
-import { createDraw } from './utils/draw'
-import { loadLocal, saveLocal, newId } from './utils/storage'
-import { makeKey, keyToString, keyFromString, encryptGroup, decryptGroup, createGist, updateGist, readGist } from './utils/gist'
 
-const STORES = ['Amazon','Target','Etsy','Walmart','Sephora','Best Buy','Barnes & Noble','Local Boutique','Custom Store']
-const STORE_COLORS = {'Amazon':'#f4a340','Target':'#df4a4a','Etsy':'#d66b2e','Walmart':'#4d8dd6','Sephora':'#222','Best Buy':'#e4bf35','Barnes & Noble':'#397b56','Local Boutique':'#9475b9','Custom Store':'#8a8178'}
-const blank = () => ({ id:newId(), name:'', github:'', email:'' })
-const initial = () => ({groupName:'Holiday Exchange 2026',budget:'50',date:'2026-12-24',participants:[{...blank(),name:'Alex'},{...blank(),name:'Jamie'},{...blank(),name:'Taylor'}],exclusions:[],draw:null,wishlists:{},purchased:{}})
-function avatarUrl(username) { return username?.trim() ? `https://github.com/${username.trim().replace(/^@/,'')}.png` : '' }
 function App() {
-  const [data,setData] = useState(() => loadLocal() || initial())
-  const [active,setActive] = useState(data.participants?.[0]?.id || '')
-  const [revealed,setRevealed] = useState(false)
-  const [showRules,setShowRules] = useState(false)
-  const [showSetup,setShowSetup] = useState(true)
-  const [newItem,setNewItem] = useState({name:'',store:'Amazon',price:'',url:'',notes:''})
-  const [customStore,setCustomStore] = useState('')
-  const [token,setToken] = useState('')
-  const [gistId,setGistId] = useState(new URLSearchParams(location.search).get('gist') || '')
-  const [keyString,setKeyString] = useState(new URLSearchParams(location.hash.slice(1)).get('key') || '')
-  const [busy,setBusy] = useState(false)
-  const [notice,setNotice] = useState('')
-  const [error,setError] = useState('')
-  const [celebrate,setCelebrate] = useState(false)
-  const [buyerView,setBuyerView] = useState(false)
+  const [authUserId, setAuthUserId] = useState('')
+  const [authReady, setAuthReady] = useState(false)
 
-  useEffect(() => { saveLocal(data) }, [data])
+  const [screen, setScreen] = useState('home')
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+
+  const [eventName, setEventName] = useState('')
+  const [eventBudget, setEventBudget] = useState('50')
+  const [eventDate, setEventDate] = useState('2026-12-24')
+
+  const [joinCode, setJoinCode] = useState('')
+  const [participantName, setParticipantName] = useState('')
+
+  const [currentEvent, setCurrentEvent] = useState(null)
+  const [currentParticipant, setCurrentParticipant] = useState(null)
+  const [participants, setParticipants] = useState([])
+
+  const [myMatch, setMyMatch] = useState('')
+  const [drawDone, setDrawDone] = useState(false)
+
+  // Wishlist states
+  const [myWishlist, setMyWishlist] = useState([])
+  const [santasWishlist, setSantasWishlist] = useState([])
+
+  const [wishlistName, setWishlistName] = useState('')
+  const [wishlistStore, setWishlistStore] = useState('')
+  const [wishlistPrice, setWishlistPrice] = useState('')
+  const [wishlistUrl, setWishlistUrl] = useState('')
+  const [wishlistNotes, setWishlistNotes] = useState('')
+  const [editingWishlistId, setEditingWishlistId] = useState(null)
+
+  const inviteLink = currentEvent
+    ? `${window.location.origin}${window.location.pathname}?join=${currentEvent.join_code}`
+    : ''
+
+  const isOwner = currentParticipant?.role === 'controller'
+
+  // Extract UUID from full invite link or plain code
+  function extractJoinCode(value) {
+    const trimmed = value.trim()
+
+    if (!trimmed) return ''
+
+    try {
+      if (trimmed.includes('?') || trimmed.startsWith('http')) {
+        const url = new URL(trimmed)
+        return url.searchParams.get('join') || trimmed
+      }
+    } catch {
+      return trimmed
+    }
+
+    return trimmed
+  }
+
+  function showError(message) {
+    setError(message)
+    setNotice('')
+  }
+
+  function showNotice(message) {
+    setNotice(message)
+    setError('')
+  }
+
+  // Anonymous Supabase authentication
   useEffect(() => {
-    const params = new URLSearchParams(location.search)
-    const id = params.get('gist')
-    const key = new URLSearchParams(location.hash.slice(1)).get('key')
-    if (id && key) {
-      setGistId(id); setKeyString(key)
-      // A token is required to read a private Gist; prompt is deliberately not persisted.
-      setNotice('Shared encrypted group detected. Enter a GitHub token below to load the private Gist.')
+    let mounted = true
+
+    async function setupAuth() {
+      try {
+        const {
+          data: { session },
+          error: sessionError
+        } = await supabase.auth.getSession()
+
+        if (sessionError) throw sessionError
+
+        let user = session?.user
+
+        if (!user) {
+          const { data, error } =
+            await supabase.auth.signInAnonymously()
+
+          if (error) throw error
+
+          user = data.user
+        }
+
+        if (mounted && user) {
+          setAuthUserId(user.id)
+          setAuthReady(true)
+        }
+      } catch (e) {
+        if (mounted) {
+          setError(`Secure sign-in failed: ${e.message}`)
+          setAuthReady(true)
+        }
+      }
+    }
+
+    setupAuth()
+
+    return () => {
+      mounted = false
     }
   }, [])
-  const participant = data.participants.find(p=>p.id===active)
-  const matchId = data.draw?.[active]
-  const recipient = data.participants.find(p=>p.id===matchId)
-  const wishlist = data.wishlists?.[active] || []
-  const buyerWishlist = data.wishlists?.[matchId] || []
-  const budget = Number(data.budget) || 0
 
-  function update(patch) { setData(d=>({...d,...patch})) }
-  function updatePerson(id,patch) { setData(d=>({...d,participants:d.participants.map(p=>p.id===id?{...p,...patch}:p)})) }
-  function addPerson() { update({participants:[...data.participants,blank()]}) }
-  function removePerson(id) { update({participants:data.participants.filter(p=>p.id!==id),exclusions:data.exclusions.filter(pair=>!pair.includes(id))}); if(active===id)setActive(data.participants.find(p=>p.id!==id)?.id || '') }
-  function toggleExclusion(a,b) {
-    if(a===b)return
-    const exists=data.exclusions.some(pair=>pair.includes(a)&&pair.includes(b))
-    update({exclusions:exists?data.exclusions.filter(pair=>!(pair.includes(a)&&pair.includes(b))):[...data.exclusions,[a,b]]})
-  }
-  function drawNames() {
-    setError('')
-    const people=data.participants.filter(p=>p.name.trim())
-    if(people.length!==data.participants.length) { setError('Please add a name for every participant.'); return }
-    if(new Set(people.map(p=>p.name.trim().toLowerCase())).size!==people.length) { setError('Each participant needs a unique name.'); return }
+  // Restore event or read invite link
+  useEffect(() => {
+    if (!authReady || !authUserId) return
+
+    const params = new URLSearchParams(window.location.search)
+    const codeFromLink = params.get('join')
+
+    if (codeFromLink) {
+      setJoinCode(codeFromLink)
+      setScreen('join')
+      return
+    }
+
     try {
-      const draw=createDraw(people,data.exclusions)
-      update({draw})
-      setRevealed(false); setCelebrate(true); setTimeout(()=>setCelebrate(false),2600)
-      setNotice('The draw is ready! Pass the device around and let everyone unwrap their match.')
-    } catch(e) { setError(e.message) }
+      const saved = localStorage.getItem('decs_current_event')
+
+      if (saved) {
+        const parsed = JSON.parse(saved)
+
+        if (parsed.userId === authUserId) {
+          setCurrentEvent(parsed.event)
+          setCurrentParticipant(parsed.participant)
+          setScreen('event')
+        }
+      }
+    } catch {
+      localStorage.removeItem('decs_current_event')
+    }
+  }, [authReady, authUserId])
+
+  // Reload participants and draw status
+  useEffect(() => {
+    if (!authReady || !authUserId || !currentEvent?.id) return
+
+    let mounted = true
+
+    async function loadEventData() {
+      const { data: status, error: statusError } =
+        await supabase.rpc('get_draw_status', {
+          p_event_id: currentEvent.id
+        })
+
+      if (!mounted) return
+
+      if (statusError) {
+        console.error('Could not check draw status:', statusError.message)
+      } else {
+        setDrawDone(status === true)
+      }
+
+      const { data, error: loadError } = await supabase
+        .from('participants')
+        .select('id, name, role, created_at')
+        .eq('event_id', currentEvent.id)
+        .order('created_at', { ascending: true })
+
+      if (!mounted) return
+
+      if (loadError) {
+        console.error('Could not load participants:', loadError.message)
+      } else {
+        setParticipants(data || [])
+      }
+    }
+
+    loadEventData()
+
+    return () => {
+      mounted = false
+    }
+  }, [authReady, authUserId, currentEvent?.id])
+
+  // Save current event session
+  function saveSession(event, participant) {
+    localStorage.setItem(
+      'decs_current_event',
+      JSON.stringify({
+        userId: authUserId,
+        event,
+        participant
+      })
+    )
+
+    setCurrentEvent(event)
+    setCurrentParticipant(participant)
+    setMyMatch('')
+    setDrawDone(false)
+    setMyWishlist([])
+    setSantasWishlist([])
+    setScreen('event')
   }
-  function saveWishlist() {
-    if(!newItem.name.trim()) { setError('Add an item name first.'); return }
-    const store=newItem.store==='Custom Store'?(customStore.trim()||'Custom Store'):newItem.store
-    update({wishlists:{...data.wishlists,[active]:[...wishlist,{...newItem,store,id:newId()}]}})
-    setNewItem({name:'',store:'Amazon',price:'',url:'',notes:''}); setCustomStore('')
-    setError(''); setCelebrate(true); setTimeout(()=>setCelebrate(false),2200)
-    setNotice('Wishlist item saved!')
-  }
-  function removeWishlistItem(id) { update({wishlists:{...data.wishlists,[active]:wishlist.filter(i=>i.id!==id)}}) }
-  function togglePurchased(itemId) {
-    const key=`${matchId}:${itemId}`
-    update({purchased:{...data.purchased,[key]:!data.purchased?.[key]}})
-  }
-  async function syncGist() {
-    setError(''); setNotice('')
-    if(!token.trim()) { setError('Enter a GitHub Personal Access Token with the gist scope.'); return }
+
+  // Create event
+  async function createEvent() {
+    showError('')
+
+    if (!authReady || !authUserId) {
+      showError('Please wait for secure sign-in to finish.')
+      return
+    }
+
+    if (!eventName.trim()) {
+      showError('Please enter an event name.')
+      return
+    }
+
+    if (Number(eventBudget) < 0) {
+      showError('Budget cannot be negative.')
+      return
+    }
+
     setBusy(true)
+
     try {
-      const rawKey=keyString?keyFromString(keyString):makeKey()
-      const encrypted=await encryptGroup(data,rawKey)
-      let gist
-      if(gistId) { await updateGist(token.trim(),gistId,encrypted); gist={id:gistId} }
-      else { gist=await createGist(token.trim(),encrypted); setGistId(gist.id) }
-      const k=keyToString(rawKey); setKeyString(k)
-      const url=new URL(location.href); url.searchParams.set('gist',gist.id); url.hash=`key=${k}`
-      history.replaceState({},'',url)
-      setNotice('Encrypted group synced to your private GitHub Gist. Copy the share link below.')
-    } catch(e) { setError(`Gist sync failed: ${e.message}`) }
-    finally { setBusy(false) }
+      const code = crypto.randomUUID()
+
+      const { data: event, error: eventError } = await supabase
+        .from('events')
+        .insert({
+          owner_id: authUserId,
+          group_name: eventName.trim(),
+          join_code: code,
+          budget: Number(eventBudget) || 50,
+          exchange_date: eventDate || null
+        })
+        .select()
+        .single()
+
+      if (eventError) throw eventError
+
+      const { data: owner, error: participantError } =
+        await supabase
+          .from('participants')
+          .insert({
+            event_id: event.id,
+            user_id: authUserId,
+            name: 'Event Owner',
+            role: 'controller'
+          })
+          .select()
+          .single()
+
+      if (participantError) {
+        throw new Error(
+          `Event created, but owner registration failed: ${participantError.message}`
+        )
+      }
+
+      saveSession(event, owner)
+      showNotice('Your Secret Santa event has been created!')
+    } catch (e) {
+      showError(`Could not create event: ${e.message}`)
+    } finally {
+      setBusy(false)
+    }
   }
-  async function loadShared() {
-    setError('');setBusy(true)
+
+  // Join event
+  async function joinEvent() {
+    showError('')
+
+    if (!authReady || !authUserId) {
+      showError('Please wait for secure sign-in to finish.')
+      return
+    }
+
+    if (!participantName.trim()) {
+      showError('Please enter your name.')
+      return
+    }
+
+    const cleanJoinCode = extractJoinCode(joinCode)
+
+    if (!cleanJoinCode) {
+      showError('Please enter an event invite code.')
+      return
+    }
+
+    setBusy(true)
+
     try {
-      if(!token.trim()||!gistId||!keyString) throw new Error('Enter your GitHub token and make sure the share link includes its key.')
-      const encrypted=await readGist(token.trim(),gistId)
-      const loaded=await decryptGroup(encrypted,keyFromString(keyString))
-      setData(loaded);setActive(loaded.participants?.[0]?.id||'');setRevealed(false)
-      setNotice('Shared group loaded. Add your own GitHub token to sync wishlist changes from this device.')
-    } catch(e) { setError(`Could not load shared group: ${e.message}`) }
-    finally { setBusy(false) }
+      const { data, error: joinError } = await supabase.rpc(
+        'join_event',
+        {
+          p_join_code: cleanJoinCode,
+          p_name: participantName.trim()
+        }
+      )
+
+      if (joinError) throw joinError
+
+      const result = Array.isArray(data) ? data[0] : data
+
+      if (!result) {
+        throw new Error('The event could not be found.')
+      }
+
+      const event = {
+        id: result.event_id,
+        group_name: result.group_name,
+        budget: result.budget,
+        exchange_date: result.exchange_date,
+        join_code: cleanJoinCode
+      }
+
+      const participant = {
+        id: result.participant_id,
+        event_id: result.event_id,
+        user_id: authUserId,
+        name: participantName.trim(),
+        role: 'participant'
+      }
+
+      saveSession(event, participant)
+      showNotice(`Welcome to ${event.group_name}!`)
+    } catch (e) {
+      showError(`Could not join event: ${e.message}`)
+    } finally {
+      setBusy(false)
+    }
   }
-  async function copyLink() { try { await navigator.clipboard.writeText(location.href);setNotice('Share link copied!'); } catch { setNotice('Copy the browser address bar URL to share this group.') } }
-  const grouped = useMemo(()=>buyerWishlist.reduce((acc,item)=>{(acc[item.store] ||= []).push(item);return acc},{}),[buyerWishlist])
-  const canDraw=data.participants.length>=3
-  return <div className="app-shell"><Snow/>{celebrate&&<div className="celebration" aria-hidden="true">{Array.from({length:42},(_,i)=><span key={i} style={{left:`${(i*29)%100}%`,animationDelay:`${(i%8)*.07}s`}}>{['✦','❄','🎄','✨','🎁'][i%5]}</span>)}</div>}
-    <header className="topbar"><a className="brand" href="#"><span className="brand-mark"><Gift size={22}/></span><span>holly <b>&</b> cheer</span></a><div className="top-note"><Snowflake size={15}/> A little magic, shared</div></header>
-    <main className="main-wrap">
-      <section className="hero"><div className="eyebrow"><span/> THE MOST WONDERFUL EXCHANGE OF THE YEAR <span/></div><h1>Make it a <em>Secret</em><br/>Santa season.</h1><p>Gather your favourite people, draw a name, and make someone's Christmas a little brighter.</p><div className="hero-decor">✳ <span>✦</span> ❄</div></section>
-      {(notice||error)&&<div className={`notice ${error?'notice-error':''}`}><span>{error?<AlertTriangle size={17}/>:<Check size={17}/>}</span><div>{error||notice}</div><button onClick={()=>{setNotice('');setError('')}} aria-label="Dismiss">×</button></div>}
-      <div className="step-heading"><span className="step-number">01</span><div><h2>Set up your celebration</h2><p>The details that make this exchange yours.</p></div><button className="text-button" onClick={()=>setShowSetup(!showSetup)}>{showSetup?'Collapse':'Edit details'}</button></div>
-      {showSetup&&<section className="panel setup-panel">
-        <div className="form-grid"><label className="field span-2">Group / event name<input value={data.groupName} onChange={e=>update({groupName:e.target.value})} placeholder="Holiday Exchange 2026"/></label><label className="field">Gift budget <div className="input-prefix"><span>$</span><input type="number" min="0" value={data.budget} onChange={e=>update({budget:e.target.value})}/></div></label><label className="field">Exchange date<input type="date" value={data.date} onChange={e=>update({date:e.target.value})}/></label></div>
-        <div className="section-divider"><span>THE GUEST LIST</span><span>{data.participants.length} invited · minimum 3</span></div>
-        <div className="people-list">{data.participants.map((p,i)=><div className="person-row" key={p.id}><span className="person-index">{String(i+1).padStart(2,'0')}</span><div className="avatar-wrap">{p.github?<img src={avatarUrl(p.github)} onError={e=>e.currentTarget.style.display='none'} alt=""/>:<UserRound size={18}/>}</div><input aria-label="Participant name" value={p.name} onChange={e=>updatePerson(p.id,{name:e.target.value})} placeholder="Participant name"/><input aria-label="GitHub username or email" value={p.github} onChange={e=>updatePerson(p.id,{github:e.target.value})} placeholder="@github username (optional)"/><button className="icon-button danger" onClick={()=>removePerson(p.id)} disabled={data.participants.length<=3} title="Remove participant"><Trash2 size={16}/></button></div>)}</div>
-        <button className="add-button" onClick={addPerson}><Plus size={16}/> Add someone to the nice list</button>
-        <div className="rules-toggle"><button className="text-button" onClick={()=>setShowRules(!showRules)}>{showRules?'− Hide':'＋ Add'} exclusion rules</button><span>Keep certain pairs from matching</span></div>
-        {showRules&&<div className="rules-box"><p>Choose pairs who should not draw each other. The rule works both ways.</p>{data.participants.map((a,i)=>data.participants.slice(i+1).map(b=><label className="rule-pair" key={`${a.id}-${b.id}`}><input type="checkbox" checked={data.exclusions.some(pair=>pair.includes(a.id)&&pair.includes(b.id))} onChange={()=>toggleExclusion(a.id,b.id)}/><span>{a.name||'Unnamed'} <b>↔</b> {b.name||'Unnamed'}</span></label>))}</div>}
-        <div className="draw-footer"><span><Lock size={14}/> Names stay on this device unless you sync a private Gist.</span><button className="primary-button" onClick={drawNames} disabled={!canDraw}><Shuffle size={17}/> {data.draw?'Redraw names':'Draw names'} <span>→</span></button></div>
-      </section>}
-      <div className="step-heading second"><span className="step-number">02</span><div><h2>The big reveal</h2><p>One at a time. No peeking at someone else's surprise.</p></div></div>
-      <section className="panel reveal-panel">
-        {!data.draw?<div className="empty-state"><div className="empty-gift"><Gift size={30}/></div><h3>Your names are tucked away…</h3><p>Finish your guest list and draw names to reveal the Secret Santa matches.</p></div>:<>
-          <div className="reveal-toolbar"><div><span className="live-dot"/> DRAW COMPLETE</div><span>{data.participants.length} secret matches made</span></div>
-          <label className="field">Who's holding the device right now?<select value={active} onChange={e=>{setActive(e.target.value);setRevealed(false);setBuyerView(false)}}>{data.participants.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-          {!revealed?<div className="unwrap-area"><div className="gift-illustration"><div className="gift-lid"/><div className="gift-box"><span/></div><div className="gift-ribbon">✦</div></div><h3>Ready to unwrap?</h3><p>Make sure nobody else is looking. Your match is a secret!</p><button className="primary-button" onClick={()=>setRevealed(true)}><Gift size={17}/> Unwrap my match</button></div>
-          :<div className="match-card"><div className="match-kicker">YOU'RE THE SECRET SANTA FOR</div><div className="match-avatar">{recipient?.github?<img src={avatarUrl(recipient.github)} alt=""/>:<span>{recipient?.name?.[0]?.toUpperCase()}</span>}</div><h3>{recipient?.name}</h3><p>Let the thoughtful gift hunting begin.</p><div className="match-actions"><button className="secondary-button" onClick={()=>setBuyerView(!buyerView)}><ShoppingBag size={16}/> {buyerView?'Hide wishlist':'View their wishlist'}</button><button className="primary-button" onClick={()=>{setRevealed(false);setBuyerView(false)}}><EyeOff size={16}/> Lock & pass</button></div>
-            {buyerView&&<div className="buyer-wishlist"><h4>{recipient?.name}'s wishlist</h4>{Object.keys(grouped).length===0?<p className="muted">No wishlist items yet. Check back later!</p>:Object.entries(grouped).map(([store,items])=><div className="store-group" key={store}><span className="store-badge" style={{'--store':STORE_COLORS[store]||'#8a8178'}}>{store}</span>{items.map(item=><div className="buyer-item" key={item.id}><div><b>{item.name}</b><small>{item.notes}</small>{item.url&&<a href={item.url} target="_blank" rel="noreferrer">Open product <ExternalLink size={12}/></a>}</div><div className="buyer-item-side"><b>{item.price?`$${item.price}`:'—'}</b><label className="purchased"><input type="checkbox" checked={!!data.purchased?.[`${matchId}:${item.id}`]} onChange={()=>togglePurchased(item.id)}/> Purchased</label></div></div>)}</div>)}</div>}
-          </div>}
-        </>}
-      </section>
-      <div className="step-heading second"><span className="step-number">03</span><div><h2>Wish upon a wishlist</h2><p>Share a few ideas to make gifting that much easier.</p></div></div>
-      <section className="panel wishlist-panel">
-        <div className="wishlist-head"><div><span className="tiny-label">YOUR LITTLE WISH LIST</span><h3>Add a hint or two</h3></div><Heart size={23}/></div>
-        <label className="field">Choose your name<select value={active} onChange={e=>{setActive(e.target.value);setRevealed(false);setBuyerView(false)}}>{data.participants.map(p=><option key={p.id} value={p.id}>{p.name||'Unnamed participant'}</option>)}</select></label>
-        <div className="wishlist-items">{wishlist.length===0?<div className="wishlist-empty">Your wishlist is waiting for a little inspiration. ✨</div>:wishlist.map(item=><div className="wish-item" key={item.id}><div className="wish-main"><span className="store-badge" style={{'--store':STORE_COLORS[item.store]||'#8a8178'}}>{item.store}</span><b>{item.name}</b>{item.price&&<span className="price">${item.price}</span>}{Number(item.price)>budget&&<span className="over-budget"><AlertTriangle size={12}/> Over budget</span>}{item.url&&<a href={item.url} target="_blank" rel="noreferrer"><LinkIcon size={13}/></a>}<small>{item.notes}</small></div><button className="icon-button danger" onClick={()=>removeWishlistItem(item.id)} title="Remove wishlist item"><Trash2 size={15}/></button></div>)}</div>
-        <div className="add-wishlist"><div className="form-grid"><label className="field span-2">Item name<input value={newItem.name} onChange={e=>setNewItem({...newItem,name:e.target.value})} placeholder="A book, cosy socks, headphones…"/></label><label className="field">Store<select value={newItem.store} onChange={e=>setNewItem({...newItem,store:e.target.value})}>{STORES.map(s=><option key={s}>{s}</option>)}</select></label><label className="field">Estimated price ($)<input type="number" min="0" value={newItem.price} onChange={e=>setNewItem({...newItem,price:e.target.value})} placeholder="25"/></label>{newItem.store==='Custom Store'&&<label className="field span-2">Custom store name<input value={customStore} onChange={e=>setCustomStore(e.target.value)} placeholder="Your favourite local shop"/></label>}<label className="field span-2">Product link (optional)<input type="url" value={newItem.url} onChange={e=>setNewItem({...newItem,url:e.target.value})} placeholder="https://…"/></label><label className="field span-2">Size, colour or notes<input value={newItem.notes} onChange={e=>setNewItem({...newItem,notes:e.target.value})} placeholder="Size M · forest green · any edition"/></label></div><div className="add-item-footer">{Number(newItem.price)>budget&&<span className="over-budget"><AlertTriangle size={13}/> This is above the ${budget} budget</span>}<button className="primary-button" onClick={saveWishlist}><Save size={16}/> Save wishlist item</button></div></div>
-        <p className="privacy-note"><Lock size={13}/> Your Secret Santa sees your wishlist. Purchased status is shown only in the buyer view in this app.</p>
-      </section>
-      <div className="step-heading second"><span className="step-number">04</span><div><h2>Keep the magic in sync</h2><p>Optional encrypted sharing across devices with GitHub Gist.</p></div></div>
-      <section className="panel sync-panel">
-        <div className="sync-intro"><div className="sync-icon"><Github size={23}/></div><div><h3>Connect with GitHub</h3><p>Save an encrypted copy to a private Gist and share the link with your group.</p></div></div>
-        <label className="field">GitHub Personal Access Token <input type="password" value={token} onChange={e=>setToken(e.target.value)} placeholder="github_pat_… (gist scope)"/><small className="field-help">Token stays in memory only and is never saved in localStorage. Use a fine-grained token with Gists access, or a classic token with the gist scope.</small></label>
-        <div className="sync-buttons"><button className="primary-button" onClick={syncGist} disabled={busy}><Cloud size={16}/>{busy?'Syncing…':gistId?'Sync encrypted Gist':'Create private Gist'}</button>{gistId&&keyString&&<button className="secondary-button" onClick={copyLink}><Copy size={15}/> Copy share link</button>}</div>
-        {gistId&&<div className="gist-meta"><Check size={14}/> Connected Gist: <code>{gistId}</code></div>}
-        {gistId&&<div className="load-share"><p>Opening this share link on another device? Enter a GitHub token with access to this private Gist, then load it here.</p><button className="secondary-button" onClick={loadShared} disabled={busy}><RefreshCw size={15}/> Load shared group</button></div>}
-        <div className="security-note"><AlertTriangle size={16}/><p><b>Know before you share:</b> the Gist is private (unlisted), not access-controlled. Anyone with the share URL and its key can decrypt the group, including assignments and wishlist data. GitHub requires an authenticated token to read or update a private Gist, so each device that syncs needs its own token with Gist access. This is encrypted client-side with AES-GCM; the key is in the URL fragment, not the Gist. Treat the link and token like passwords.</p></div>
-      </section>
-      <footer><div className="footer-sprig">✳</div><p>Made with a little <Heart size={12} fill="currentColor"/> and a lot of Christmas spirit.</p><span>HOLLY & CHEER · {new Date().getFullYear()}</span></footer>
-    </main>
-  </div>
+
+  // Refresh guest list
+  async function loadParticipants(eventId) {
+    const { data, error: loadError } = await supabase
+      .from('participants')
+      .select('id, name, role, created_at')
+      .eq('event_id', eventId)
+      .order('created_at', { ascending: true })
+
+    if (loadError) {
+      console.error('Could not load participants:', loadError.message)
+      return
+    }
+
+    setParticipants(data || [])
+  }
+
+  async function refreshParticipants() {
+    if (!currentEvent) return
+
+    setBusy(true)
+
+    try {
+      await loadParticipants(currentEvent.id)
+      showNotice('Participant list refreshed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // Start Secret Santa draw
+  async function startDraw() {
+    if (!currentEvent) return
+
+    if (participants.length < 2) {
+      showError('At least two participants are needed.')
+      return
+    }
+
+    const confirmed = window.confirm(
+      'Are you sure? The Secret Santa draw cannot be repeated.'
+    )
+
+    if (!confirmed) return
+
+    setBusy(true)
+    showError('')
+
+    try {
+      const { error: drawError } = await supabase.rpc(
+        'start_secret_santa',
+        {
+          p_event_id: currentEvent.id
+        }
+      )
+
+      if (drawError) throw drawError
+
+      setDrawDone(true)
+      showNotice('The Secret Santa draw is complete! 🎅')
+
+      await revealMyMatch()
+    } catch (e) {
+      showError(`Could not start draw: ${e.message}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // Reveal only the signed-in participant's match
+  async function revealMyMatch() {
+    if (!currentEvent) return
+
+    setBusy(true)
+    showError('')
+
+    try {
+      const { data, error: matchError } = await supabase.rpc(
+        'get_my_secret_santa',
+        {
+          p_event_id: currentEvent.id
+        }
+      )
+
+      if (matchError) throw matchError
+
+      if (!data || data.length === 0) {
+        setMyMatch('')
+        setDrawDone(false)
+        showNotice('The draw has not started yet. Ask the controller!')
+        return
+      }
+
+      setMyMatch(data[0].receiver_name)
+      setDrawDone(true)
+      showNotice('Your Secret Santa match is ready!')
+    } catch (e) {
+      showError(`Could not reveal your match: ${e.message}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // Load personal wishlist
+  async function loadMyWishlist() {
+    if (!currentEvent || !currentParticipant) return
+
+    const { data, error: wishlistError } = await supabase
+      .from('wishlist_items')
+      .select('*')
+      .eq('participant_id', currentParticipant.id)
+      .order('created_at', { ascending: true })
+
+    if (wishlistError) {
+      showError(`Could not load your wishlist: ${wishlistError.message}`)
+      return
+    }
+
+    setMyWishlist(data || [])
+  }
+
+  // Load wishlist of assigned person
+  async function loadSantasWishlist() {
+    if (!currentEvent || !drawDone) {
+      setSantasWishlist([])
+      return
+    }
+
+    const { data, error: wishlistError } = await supabase.rpc(
+      'get_my_santas_wishlist',
+      {
+        p_event_id: currentEvent.id
+      }
+    )
+
+    if (wishlistError) {
+      showError(`Could not load your Secret Santa's wishlist: ${wishlistError.message}`)
+      return
+    }
+
+    setSantasWishlist(data || [])
+  }
+
+  // Load both wishlists when event or draw status changes
+  useEffect(() => {
+    if (!currentEvent?.id || !currentParticipant?.id) return
+
+    loadMyWishlist()
+    loadSantasWishlist()
+  }, [
+    currentEvent?.id,
+    currentParticipant?.id,
+    drawDone
+  ])
+
+  // Save a wishlist item
+  async function saveWishlistItem() {
+    if (!wishlistName.trim()) {
+      showError('Please enter a gift idea.')
+      return
+    }
+
+    if (wishlistPrice && Number(wishlistPrice) < 0) {
+      showError('Price cannot be negative.')
+      return
+    }
+
+    setBusy(true)
+    showError('')
+
+    try {
+      const item = {
+        event_id: currentEvent.id,
+        participant_id: currentParticipant.id,
+        name: wishlistName.trim(),
+        store: wishlistStore.trim(),
+        price: wishlistPrice ? Number(wishlistPrice) : null,
+        url: wishlistUrl.trim(),
+        notes: wishlistNotes.trim()
+      }
+
+      let result
+
+      if (editingWishlistId) {
+        result = await supabase
+          .from('wishlist_items')
+          .update(item)
+          .eq('id', editingWishlistId)
+          .eq('participant_id', currentParticipant.id)
+      } else {
+        result = await supabase
+          .from('wishlist_items')
+          .insert({
+            ...item,
+            purchased: false
+          })
+      }
+
+      if (result.error) throw result.error
+
+      setWishlistName('')
+      setWishlistStore('')
+      setWishlistPrice('')
+      setWishlistUrl('')
+      setWishlistNotes('')
+      setEditingWishlistId(null)
+
+      await loadMyWishlist()
+      showNotice('Wishlist saved! 🎁')
+    } catch (e) {
+      showError(`Could not save wishlist item: ${e.message}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // Edit wishlist item
+  function editWishlistItem(item) {
+    setEditingWishlistId(item.id)
+    setWishlistName(item.name || '')
+    setWishlistStore(item.store || '')
+    setWishlistPrice(item.price ?? '')
+    setWishlistUrl(item.url || '')
+    setWishlistNotes(item.notes || '')
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  // Cancel wishlist editing
+  function cancelWishlistEdit() {
+    setEditingWishlistId(null)
+    setWishlistName('')
+    setWishlistStore('')
+    setWishlistPrice('')
+    setWishlistUrl('')
+    setWishlistNotes('')
+  }
+
+  // Delete wishlist item
+  async function deleteWishlistItem(id) {
+    if (!window.confirm('Delete this gift idea?')) return
+
+    const { error: deleteError } = await supabase
+      .from('wishlist_items')
+      .delete()
+      .eq('id', id)
+      .eq('participant_id', currentParticipant.id)
+
+    if (deleteError) {
+      showError(`Could not delete item: ${deleteError.message}`)
+      return
+    }
+
+    await loadMyWishlist()
+    showNotice('Gift idea deleted.')
+  }
+
+  // Copy invitation
+  async function copyInviteLink() {
+    try {
+      await navigator.clipboard.writeText(inviteLink)
+      showNotice('Invite link copied! Share it with your friends.')
+    } catch {
+      showError('Could not copy automatically. Copy the invite link manually.')
+    }
+  }
+
+  // Leave event
+  function leaveEvent() {
+    localStorage.removeItem('decs_current_event')
+    setCurrentEvent(null)
+    setCurrentParticipant(null)
+    setParticipants([])
+    setMyMatch('')
+    setDrawDone(false)
+    setMyWishlist([])
+    setSantasWishlist([])
+    cancelWishlistEdit()
+    setNotice('')
+    setError('')
+    setScreen('home')
+
+    window.history.replaceState(
+      {},
+      '',
+      window.location.pathname
+    )
+  }
+
+  function openJoinScreen() {
+    setJoinCode('')
+    setParticipantName('')
+    setNotice('')
+    setError('')
+    setScreen('join')
+  }
+
+  return (
+    <div className="app-shell">
+      <Snow />
+
+      <header className="topbar">
+        <a
+          className="brand"
+          href="#"
+          onClick={(e) => {
+            e.preventDefault()
+            leaveEvent()
+          }}
+        >
+          <span className="brand-mark">
+            <Gift size={22} />
+          </span>
+          <span>holly <b>&</b> cheer</span>
+        </a>
+
+        <div className="top-note">
+          <Snowflake size={15} />
+          A little magic, shared
+        </div>
+      </header>
+
+      <main className="main-wrap">
+        <section className="hero">
+          <div className="eyebrow">
+            <span /> THE MOST WONDERFUL EXCHANGE OF THE YEAR <span />
+          </div>
+
+          <h1>
+            Make it a <em>Secret</em>
+            <br />
+            Santa season.
+          </h1>
+
+          <p>
+            Gather your favourite people, draw a name, and make
+            someone's Christmas a little brighter.
+          </p>
+
+          <div className="hero-decor">✳ <span>✦</span> ❄</div>
+        </section>
+
+        {(notice || error) && (
+          <div className={`notice ${error ? 'notice-error' : ''}`}>
+            <span>
+              {error
+                ? <AlertTriangle size={17} />
+                : <Check size={17} />}
+            </span>
+
+            <div>{error || notice}</div>
+
+            <button
+              onClick={() => {
+                setNotice('')
+                setError('')
+              }}
+              aria-label="Dismiss"
+            >
+              ×
+            </button>
+          </div>
+        )}
+
+        {!authReady && (
+          <section className="panel empty-state">
+            <RefreshCw size={25} />
+            <h3>Preparing Santa's workshop…</h3>
+            <p>Setting up your secure connection.</p>
+          </section>
+        )}
+
+        {authReady && screen === 'home' && (
+          <>
+            <div className="step-heading">
+              <span className="step-number">01</span>
+              <div>
+                <h2>Start your celebration</h2>
+                <p>Create a new exchange or join your friends.</p>
+              </div>
+            </div>
+
+            <section className="panel">
+              <div className="form-grid">
+                <div className="span-2">
+                  <div className="sync-intro">
+                    <div className="sync-icon">
+                      <Plus size={23} />
+                    </div>
+                    <div>
+                      <h3>Create an event</h3>
+                      <p>Start a new Secret Santa and become its owner.</p>
+                    </div>
+                  </div>
+
+                  <button
+                    className="primary-button"
+                    onClick={() => setScreen('create')}
+                  >
+                    <Gift size={17} />
+                    Create Event →
+                  </button>
+                </div>
+
+                <div className="span-2">
+                  <div className="section-divider">
+                    <span>OR</span>
+                  </div>
+
+                  <div className="sync-intro">
+                    <div className="sync-icon">
+                      <Users size={23} />
+                    </div>
+                    <div>
+                      <h3>Join an event</h3>
+                      <p>Have an invite link or code? Join your group.</p>
+                    </div>
+                  </div>
+
+                  <button
+                    className="secondary-button"
+                    onClick={openJoinScreen}
+                  >
+                    <LogIn size={17} />
+                    Join Event →
+                  </button>
+                </div>
+              </div>
+            </section>
+          </>
+        )}
+
+        {authReady && screen === 'create' && (
+          <>
+            <div className="step-heading">
+              <span className="step-number">01</span>
+              <div>
+                <h2>Create your event</h2>
+                <p>Make your own Christmas exchange.</p>
+              </div>
+            </div>
+
+            <section className="panel setup-panel">
+              <label className="field">
+                Event name
+                <input
+                  value={eventName}
+                  onChange={(e) => setEventName(e.target.value)}
+                  placeholder="e.g. Family Christmas 2026"
+                />
+              </label>
+
+              <div className="form-grid">
+                <label className="field">
+                  Gift budget
+                  <div className="input-prefix">
+                    <span>AED</span>
+                    <input
+                      type="number"
+                      min="0"
+                      value={eventBudget}
+                      onChange={(e) => setEventBudget(e.target.value)}
+                    />
+                  </div>
+                </label>
+
+                <label className="field">
+                  Exchange date
+                  <input
+                    type="date"
+                    value={eventDate}
+                    onChange={(e) => setEventDate(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              <div className="draw-footer">
+                <button
+                  className="text-button"
+                  onClick={() => setScreen('home')}
+                >
+                  <ArrowLeft size={15} /> Back
+                </button>
+
+                <button
+                  className="primary-button"
+                  onClick={createEvent}
+                  disabled={busy || !authReady}
+                >
+                  <Plus size={17} />
+                  {busy ? 'Creating…' : 'Create Event'}
+                </button>
+              </div>
+            </section>
+          </>
+        )}
+
+        {authReady && screen === 'join' && (
+          <>
+            <div className="step-heading">
+              <span className="step-number">01</span>
+              <div>
+                <h2>Join the celebration</h2>
+                <p>Enter your name and event invite code.</p>
+              </div>
+            </div>
+
+            <section className="panel setup-panel">
+              <label className="field">
+                Your name
+                <input
+                  value={participantName}
+                  onChange={(e) => setParticipantName(e.target.value)}
+                  placeholder="Enter your name"
+                />
+              </label>
+
+              <label className="field">
+                Event invite code
+                <input
+                  value={joinCode}
+                  onChange={(e) => setJoinCode(e.target.value)}
+                  placeholder="Paste your invite code or full invite link"
+                />
+              </label>
+
+              <div className="draw-footer">
+                <button
+                  className="text-button"
+                  onClick={() => setScreen('home')}
+                >
+                  <ArrowLeft size={15} /> Back
+                </button>
+
+                <button
+                  className="primary-button"
+                  onClick={joinEvent}
+                  disabled={busy || !authReady}
+                >
+                  <LogIn size={17} />
+                  {busy ? 'Joining…' : 'Join Event'}
+                </button>
+              </div>
+            </section>
+          </>
+        )}
+
+        {authReady && screen === 'event' && currentEvent && (
+          <>
+            <div className="step-heading">
+              <span className="step-number">02</span>
+
+              <div>
+                <h2>{currentEvent.group_name}</h2>
+                <p>
+                  Welcome, {currentParticipant?.name || 'Santa'}!
+                </p>
+              </div>
+
+              <button
+                className="text-button"
+                onClick={leaveEvent}
+              >
+                Leave
+              </button>
+            </div>
+
+            <section className="panel setup-panel">
+              <div className="sync-intro">
+                <div className="sync-icon">
+                  <Gift size={23} />
+                </div>
+                <div>
+                  <h3>Secret Santa event</h3>
+                  <p>
+                    {isOwner
+                      ? 'You are the event owner.'
+                      : 'You have joined this event.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="form-grid">
+                <div className="field">
+                  Gift budget
+                  <h3>AED {currentEvent.budget ?? '—'}</h3>
+                </div>
+
+                <div className="field">
+                  Exchange date
+                  <h3>{currentEvent.exchange_date || 'Not set'}</h3>
+                </div>
+              </div>
+
+              <div className="section-divider">
+                <span>YOUR INVITE LINK</span>
+              </div>
+
+              {isOwner ? (
+                <>
+                  <p className="privacy-note">
+                    Share this link with everyone you want to invite.
+                  </p>
+
+                  <input
+                    className="invite-input"
+                    value={inviteLink}
+                    readOnly
+                  />
+
+                  <button
+                    className="primary-button"
+                    onClick={copyInviteLink}
+                  >
+                    <Copy size={16} /> Copy invite link
+                  </button>
+                </>
+              ) : (
+                <p className="privacy-note">
+                  You have joined this event. Ask the owner if you need
+                  the invite link for another person.
+                </p>
+              )}
+            </section>
+
+            <div className="step-heading second">
+              <span className="step-number">03</span>
+
+              <div>
+                <h2>The guest list</h2>
+                <p>
+                  {isOwner
+                    ? 'Everyone who has joined your event.'
+                    : 'Your participation in this event.'}
+                </p>
+              </div>
+
+              {isOwner && (
+                <button
+                  className="text-button"
+                  onClick={refreshParticipants}
+                  disabled={busy}
+                >
+                  <RefreshCw size={15} />
+                </button>
+              )}
+            </div>
+
+            <section className="panel">
+              {isOwner ? (
+                <>
+                  <div className="section-divider">
+                    <span>{participants.length} PARTICIPANTS</span>
+                  </div>
+
+                  {participants.length === 0 ? (
+                    <div className="empty-state">
+                      <Users size={28} />
+                      <h3>No guests yet</h3>
+                      <p>Share your invite link to get started.</p>
+                    </div>
+                  ) : (
+                    <div className="people-list">
+                      {participants.map((person, index) => (
+                        <div className="person-row" key={person.id}>
+                          <span className="person-index">
+                            {String(index + 1).padStart(2, '0')}
+                          </span>
+
+                          <div className="avatar-wrap">
+                            <UserRound size={18} />
+                          </div>
+
+                          <div>
+                            <b>{person.name}</b>
+                            <small>
+                              {person.role === 'controller'
+                                ? 'Event owner'
+                                : 'Participant'}
+                            </small>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="empty-state">
+                  <Lock size={28} />
+                  <h3>You're on the guest list!</h3>
+                  <p>
+                    The event owner manages the participant list.
+                  </p>
+                </div>
+              )}
+            </section>
+
+            {/* SECRET SANTA DRAW */}
+            <section className="panel setup-panel">
+              <div className="empty-state">
+                <Gift size={30} />
+                <h3>Secret Santa Draw</h3>
+
+                {drawDone ? (
+                  <p>The draw is complete! Your assignment is saved.</p>
+                ) : (
+                  <p>
+                    Everyone gets one person to buy a Christmas gift for.
+                  </p>
+                )}
+
+                {isOwner && !drawDone && (
+                  <button
+                    className="primary-button"
+                    onClick={startDraw}
+                    disabled={busy || participants.length < 2}
+                  >
+                    {busy ? 'Drawing...' : '🎅 Start Secret Santa Draw'}
+                  </button>
+                )}
+
+                {!isOwner && !drawDone && (
+                  <p>Waiting for the event controller to start the draw.</p>
+                )}
+
+                {drawDone && !myMatch && (
+                  <button
+                    className="primary-button"
+                    onClick={revealMyMatch}
+                    disabled={busy}
+                  >
+                    {busy ? 'Loading...' : '🎁 Reveal My Match'}
+                  </button>
+                )}
+
+                {myMatch && (
+                  <div className="match-reveal">
+                    <h2>Your Secret Santa match is...</h2>
+                    <h1>🎄 {myMatch} 🎄</h1>
+                    <p>Keep it a secret! Don't tell anyone!</p>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* MY WISHLIST */}
+            <div className="step-heading second">
+              <span className="step-number">04</span>
+              <div>
+                <h2>My Wishlist</h2>
+                <p>Add gift ideas for your Secret Santa.</p>
+              </div>
+            </div>
+
+            <section className="panel setup-panel">
+              <div className="sync-intro">
+                <div className="sync-icon">
+                  <Gift size={23} />
+                </div>
+                <div>
+                  <h3>Gift ideas</h3>
+                  <p>Your wishlist is private until your assigned Santa views it.</p>
+                </div>
+              </div>
+
+              <label className="field">
+                Gift name *
+                <input
+                  value={wishlistName}
+                  onChange={(e) => setWishlistName(e.target.value)}
+                  placeholder="e.g. Wireless headphones"
+                />
+              </label>
+
+              <div className="form-grid">
+                <label className="field">
+                  Store
+                  <input
+                    value={wishlistStore}
+                    onChange={(e) => setWishlistStore(e.target.value)}
+                    placeholder="e.g. Amazon"
+                  />
+                </label>
+
+                <label className="field">
+                  Approximate price (AED)
+                  <input
+                    type="number"
+                    min="0"
+                    value={wishlistPrice}
+                    onChange={(e) => setWishlistPrice(e.target.value)}
+                    placeholder="e.g. 150"
+                  />
+                </label>
+              </div>
+
+              <label className="field">
+                Product link
+                <input
+                  type="url"
+                  value={wishlistUrl}
+                  onChange={(e) => setWishlistUrl(e.target.value)}
+                  placeholder="https://..."
+                />
+              </label>
+
+              <label className="field">
+                Notes
+                <input
+                  value={wishlistNotes}
+                  onChange={(e) => setWishlistNotes(e.target.value)}
+                  placeholder="Colour, size, preferences..."
+                />
+              </label>
+
+              <div className="draw-footer">
+                {editingWishlistId && (
+                  <button
+                    className="text-button"
+                    onClick={cancelWishlistEdit}
+                  >
+                    Cancel
+                  </button>
+                )}
+
+                <button
+                  className="primary-button"
+                  onClick={saveWishlistItem}
+                  disabled={busy}
+                >
+                  <Plus size={16} />
+                  {busy
+                    ? 'Saving...'
+                    : editingWishlistId
+                      ? 'Update Gift'
+                      : 'Add Gift'}
+                </button>
+              </div>
+
+              <div className="section-divider">
+                <span>MY GIFT IDEAS · {myWishlist.length}</span>
+              </div>
+
+              {myWishlist.length === 0 ? (
+                <div className="empty-state">
+                  <Gift size={25} />
+                  <h3>Your wishlist is empty</h3>
+                  <p>Add your first gift idea above!</p>
+                </div>
+              ) : (
+                <div className="people-list">
+                  {myWishlist.map((item) => (
+                    <div className="person-row" key={item.id}>
+                      <div className="avatar-wrap">
+                        <Gift size={18} />
+                      </div>
+
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <b>{item.name}</b>
+
+                        <small>
+                          {item.store || 'No store specified'}
+                          {item.price != null ? ` · AED ${item.price}` : ''}
+                        </small>
+
+                        {item.url && (
+                          <small>
+                            <a
+                              href={item.url}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              View gift link <ExternalLink size={12} />
+                            </a>
+                          </small>
+                        )}
+
+                        {item.notes && <small>{item.notes}</small>}
+
+                        <small>
+                          {item.purchased
+                            ? 'Purchased'
+                            : 'Not purchased'}
+                        </small>
+                      </div>
+
+                      <button
+                        className="text-button"
+                        onClick={() => editWishlistItem(item)}
+                        aria-label="Edit gift"
+                      >
+                        <Pencil size={15} />
+                      </button>
+
+                      <button
+                        className="text-button"
+                        onClick={() => deleteWishlistItem(item.id)}
+                        aria-label="Delete gift"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* ASSIGNED PERSON'S WISHLIST */}
+            {drawDone && (
+              <>
+                <div className="step-heading second">
+                  <span className="step-number">05</span>
+                  <div>
+                    <h2>My Secret Santa's Wishlist</h2>
+                    <p>Gift ideas from the person you're buying for.</p>
+                  </div>
+                </div>
+
+                <section className="panel setup-panel">
+                  <div className="sync-intro">
+                    <div className="sync-icon">
+                      <Heart size={23} />
+                    </div>
+                    <div>
+                      <h3>Surprise them!</h3>
+                      <p>Only your assigned person's wishlist appears here.</p>
+                    </div>
+                  </div>
+
+                  {santasWishlist.length === 0 ? (
+                    <div className="empty-state">
+                      <Gift size={25} />
+                      <h3>No gift ideas yet</h3>
+                      <p>
+                        Your assigned person hasn't added anything to
+                        their wishlist.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="people-list">
+                      {santasWishlist.map((item) => (
+                        <div className="person-row" key={item.id}>
+                          <div className="avatar-wrap">
+                            <Gift size={18} />
+                          </div>
+
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <b>{item.name}</b>
+
+                            <small>
+                              {item.store || 'No store specified'}
+                              {item.price != null ? ` · AED ${item.price}` : ''}
+                            </small>
+
+                            {item.url && (
+                              <small>
+                                <a
+                                  href={item.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  View gift link <ExternalLink size={12} />
+                                </a>
+                              </small>
+                            )}
+
+                            {item.notes && <small>{item.notes}</small>}
+
+                            <small>
+                              {item.purchased
+                                ? 'Already purchased'
+                                : 'Still available'}
+                            </small>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </>
+            )}
+          </>
+        )}
+
+        <footer>
+          <div className="footer-sprig">✳</div>
+
+          <p>
+            Made with a little <Heart size={12} fill="currentColor" />
+            {' '}and a lot of Christmas spirit.
+          </p>
+
+          <span>DEC'S GENERATOR · {new Date().getFullYear()}</span>
+          <span>Made by Dec ❤️</span>
+        </footer>
+      </main>
+    </div>
+  )
 }
+
 export default App

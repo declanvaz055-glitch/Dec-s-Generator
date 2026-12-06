@@ -5,7 +5,7 @@ const decoder = new TextDecoder()
 function toB64(bytes) {
   let binary = ''
   new Uint8Array(bytes).forEach(b => binary += String.fromCharCode(b))
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/,'')
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+AED/,'')
 }
 function fromB64(value) {
   const base = value.replace(/-/g, '+').replace(/_/g, '/')
@@ -32,10 +32,10 @@ export function makeKey() { return crypto.getRandomValues(new Uint8Array(32)) }
 export function keyToString(key) { return toB64(key) }
 export function keyFromString(value) { return fromB64(value) }
 export async function gistRequest(token, url, options = {}) {
-  const response = await fetch(url, { ...options, headers: { Accept:'application/vnd.github+json', Authorization:`Bearer ${token}`, 'X-GitHub-Api-Version':'2022-11-28', ...(options.headers || {}) } })
+  const response = await fetch(url, { ...options, headers: { Accept:'application/vnd.github+json', Authorization:`Bearer AED{token}`, 'X-GitHub-Api-Version':'2022-11-28', ...(options.headers || {}) } })
   if (!response.ok) {
     const body = await response.json().catch(() => ({}))
-    throw new Error(body.message || `GitHub returned ${response.status}`)
+    throw new Error(body.message || `GitHub returned AED{response.status}`)
   }
   return response.status === 204 ? null : response.json()
 }
@@ -43,10 +43,10 @@ export async function createGist(token, encrypted) {
   return gistRequest(token, 'https://api.github.com/gists', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({description:'Holly & Cheer Secret Santa (encrypted)',public:false,files:{'secret-santa.enc.json':{content:encrypted}}})})
 }
 export async function updateGist(token, id, encrypted) {
-  return gistRequest(token, `https://api.github.com/gists/${id}`, {method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({files:{'secret-santa.enc.json':{content:encrypted}}})})
+  return gistRequest(token, `https://api.github.com/gists/AED{id}`, {method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({files:{'secret-santa.enc.json':{content:encrypted}}})})
 }
 export async function readGist(token, id) {
-  const gist = await gistRequest(token, `https://api.github.com/gists/${id}`)
+  const gist = await gistRequest(token, `https://api.github.com/gists/AED{id}`)
   const file = gist.files?.['secret-santa.enc.json']
   if (!file) throw new Error('The encrypted Secret Santa file was not found in this Gist.')
   if (file.truncated) throw new Error('The Gist file is too large to load directly.')
