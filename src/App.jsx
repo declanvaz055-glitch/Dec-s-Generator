@@ -45,6 +45,11 @@ function App() {
   const [myMatch, setMyMatch] = useState('')
   const [drawDone, setDrawDone] = useState(false)
 
+  // Secret Santa animation
+  const [isAnimating, setIsAnimating] = useState(false)
+  const [rollingName, setRollingName] = useState('')
+  const [revealCountdown, setRevealCountdown] = useState(3)
+
   // Wishlist states
   const [myWishlist, setMyWishlist] = useState([])
   const [santasWishlist, setSantasWishlist] = useState([])
@@ -62,7 +67,6 @@ function App() {
 
   const isOwner = currentParticipant?.role === 'controller'
 
-  // Extract UUID from full invite link or plain code
   function extractJoinCode(value) {
     const trimmed = value.trim()
 
@@ -175,7 +179,7 @@ function App() {
     }
   }, [authReady, authUserId])
 
-  // Automatically check draw status and load private match
+  // Check draw status without automatically revealing the match
   useEffect(() => {
     if (!authReady || !authUserId || !currentEvent?.id) return
 
@@ -196,27 +200,19 @@ function App() {
         if (!mounted) return
 
         if (statusError) {
-          console.error('Could not check draw status:', statusError.message)
+          console.error(
+            'Could not check draw status:',
+            statusError.message
+          )
           return
         }
 
         setDrawDone(status === true)
 
-        if (status === true) {
-          const { data, error: matchError } =
-            await supabase.rpc('get_my_secret_santa', {
-              p_event_id: currentEvent.id
-            })
-
-          if (!mounted) return
-
-          if (matchError) {
-            console.error('Could not load your match:', matchError.message)
-          } else if (data && data.length > 0) {
-            setMyMatch(data[0].receiver_name)
-          }
-        } else {
+        if (status !== true) {
           setMyMatch('')
+          setIsAnimating(false)
+          setRollingName('')
         }
       } catch (e) {
         console.error('Draw status check failed:', e.message)
@@ -235,7 +231,10 @@ function App() {
       if (!mounted) return
 
       if (loadError) {
-        console.error('Could not load participants:', loadError.message)
+        console.error(
+          'Could not load participants:',
+          loadError.message
+        )
       } else {
         setParticipants(data || [])
       }
@@ -271,8 +270,11 @@ function App() {
 
     setCurrentEvent(event)
     setCurrentParticipant(participant)
+    setParticipants([])
     setMyMatch('')
     setDrawDone(false)
+    setIsAnimating(false)
+    setRollingName('')
     setMyWishlist([])
     setSantasWishlist([])
     setScreen('event')
@@ -468,6 +470,7 @@ function App() {
       setDrawDone(true)
       showNotice('The Secret Santa draw is complete! 🎅')
 
+      // Automatically animate the owner's own match
       await revealMyMatch()
     } catch (e) {
       showError(`Could not start draw: ${e.message}`)
@@ -478,7 +481,7 @@ function App() {
 
   // Reveal only the signed-in participant's match
   async function revealMyMatch() {
-    if (!currentEvent) return
+    if (!currentEvent || isAnimating || myMatch) return
 
     setBusy(true)
     showError('')
@@ -494,16 +497,59 @@ function App() {
       if (matchError) throw matchError
 
       if (!data || data.length === 0) {
-        setMyMatch('')
         setDrawDone(false)
         showNotice('The draw has not started yet. Ask the controller!')
         return
       }
 
-      setMyMatch(data[0].receiver_name)
+      // Keep the real name hidden until the animation finishes
+      const actualMatch = data[0].receiver_name
+
+      const names = participants
+        .map(person => person.name)
+        .filter(Boolean)
+
+      const animationNames = names.length > 0
+        ? names
+        : ['Santa', 'Rudolph', 'Frosty', 'The Elves']
+
+      setMyMatch('')
       setDrawDone(true)
-      showNotice('Your Secret Santa match is ready!')
+      setIsAnimating(true)
+      setRevealCountdown(3)
+      setRollingName('🎄 Getting ready...')
+
+      // Countdown
+      for (let count = 3; count > 0; count--) {
+        setRevealCountdown(count)
+
+        const endTime = Date.now() + 700
+
+        while (Date.now() < endTime) {
+          const randomName =
+            animationNames[
+              Math.floor(Math.random() * animationNames.length)
+            ]
+
+          setRollingName(randomName)
+
+          await new Promise(resolve => setTimeout(resolve, 100))
+        }
+      }
+
+      // Final name reveal
+      setRollingName(actualMatch)
+      setRevealCountdown(0)
+
+      await new Promise(resolve => setTimeout(resolve, 500))
+
+      setMyMatch(actualMatch)
+      setIsAnimating(false)
+
+      showNotice('Your Secret Santa match is ready! 🎁')
     } catch (e) {
+      setIsAnimating(false)
+      setRollingName('')
       showError(`Could not reveal your match: ${e.message}`)
     } finally {
       setBusy(false)
@@ -543,7 +589,9 @@ function App() {
     )
 
     if (wishlistError) {
-      showError(`Could not load your Secret Santa's wishlist: ${wishlistError.message}`)
+      showError(
+        `Could not load your Secret Santa's wishlist: ${wishlistError.message}`
+      )
       return
     }
 
@@ -681,6 +729,8 @@ function App() {
     setParticipants([])
     setMyMatch('')
     setDrawDone(false)
+    setIsAnimating(false)
+    setRollingName('')
     setMyWishlist([])
     setSantasWishlist([])
     cancelWishlistEdit()
@@ -1131,7 +1181,7 @@ function App() {
                   <p>Waiting for the event controller to start the draw.</p>
                 )}
 
-                {drawDone && !myMatch && (
+                {drawDone && !myMatch && !isAnimating && (
                   <button
                     className="primary-button"
                     onClick={revealMyMatch}
@@ -1141,11 +1191,31 @@ function App() {
                   </button>
                 )}
 
-                {myMatch && (
-                  <div className="match-reveal">
-                    <h2>Your Secret Santa match is...</h2>
-                    <h1>🎄 {myMatch} 🎄</h1>
-                    <p>Keep it a secret! Don't tell anyone!</p>
+                {(isAnimating || myMatch) && (
+                  <div className={`match-reveal ${isAnimating ? 'revealing' : 'revealed'}`}>
+                    {isAnimating ? (
+                      <>
+                        <div className="gift-animation">🎁</div>
+                        <h2>Your Secret Santa is...</h2>
+
+                        <div className="countdown-number">
+                          {revealCountdown > 0 ? revealCountdown : '🎅'}
+                        </div>
+
+                        <h1 className="rolling-name">
+                          {rollingName || '🎄 Santa 🎄'}
+                        </h1>
+
+                        <p>Shhh... the magic is happening!</p>
+                      </>
+                    ) : (
+                      <>
+                        <div className="gift-animation">🎁</div>
+                        <h2>Your Secret Santa match is...</h2>
+                        <h1 className="final-match">🎄 {myMatch} 🎄</h1>
+                        <p>Keep it a secret! Don't tell anyone! ❤️</p>
+                      </>
+                    )}
                   </div>
                 )}
               </div>
