@@ -33,6 +33,7 @@ function App() {
 
   const [eventName, setEventName] = useState('')
   const [eventBudget, setEventBudget] = useState('50')
+  const [eventCurrency, setEventCurrency] = useState('AED')
   const [eventDate, setEventDate] = useState('2026-12-24')
 
   const [joinCode, setJoinCode] = useState('')
@@ -66,6 +67,17 @@ function App() {
     : ''
 
   const isOwner = currentParticipant?.role === 'controller'
+
+  // Currency formatting
+  function formatCurrency(amount, currency = currentEvent?.currency || 'AED') {
+    const symbols = {
+      AED: 'AED ',
+      GBP: '£',
+      INR: '₹'
+    }
+
+    return `${symbols[currency] || 'AED '}${amount}`
+  }
 
   function extractJoinCode(value) {
     const trimmed = value.trim()
@@ -154,7 +166,11 @@ function App() {
           parsed.userId === authUserId &&
           (!codeFromLink || parsed.event?.join_code === codeFromLink)
         ) {
-          setCurrentEvent(parsed.event)
+          setCurrentEvent({
+            ...parsed.event,
+            currency: parsed.event.currency || 'AED'
+          })
+
           setCurrentParticipant(parsed.participant)
           setScreen('event')
 
@@ -253,11 +269,16 @@ function App() {
 
   // Save current event session
   function saveSession(event, participant) {
+    const savedEvent = {
+      ...event,
+      currency: event.currency || 'AED'
+    }
+
     localStorage.setItem(
       'decs_current_event',
       JSON.stringify({
         userId: authUserId,
-        event,
+        event: savedEvent,
         participant
       })
     )
@@ -268,7 +289,7 @@ function App() {
       window.location.pathname
     )
 
-    setCurrentEvent(event)
+    setCurrentEvent(savedEvent)
     setCurrentParticipant(participant)
     setParticipants([])
     setMyMatch('')
@@ -294,8 +315,12 @@ function App() {
       return
     }
 
-    if (Number(eventBudget) < 0) {
-      showError('Budget cannot be negative.')
+    if (
+      eventBudget.trim() === '' ||
+      !Number.isFinite(Number(eventBudget)) ||
+      Number(eventBudget) < 0
+    ) {
+      showError('Please enter a valid gift budget.')
       return
     }
 
@@ -310,7 +335,8 @@ function App() {
           owner_id: authUserId,
           group_name: eventName.trim(),
           join_code: code,
-          budget: Number(eventBudget) || 50,
+          budget: Number(eventBudget),
+          currency: eventCurrency,
           exchange_date: eventDate || null
         })
         .select()
@@ -370,7 +396,7 @@ function App() {
 
     try {
       const { data, error: joinError } = await supabase.rpc(
-        'join_event',
+        'join_event_with_currency',
         {
           p_join_code: cleanJoinCode,
           p_name: participantName.trim()
@@ -389,6 +415,7 @@ function App() {
         id: result.event_id,
         group_name: result.group_name,
         budget: result.budget,
+        currency: result.currency || 'AED',
         exchange_date: result.exchange_date,
         join_code: cleanJoinCode
       }
@@ -470,7 +497,6 @@ function App() {
       setDrawDone(true)
       showNotice('The Secret Santa draw is complete! 🎅')
 
-      // Automatically animate the owner's own match
       await revealMyMatch()
     } catch (e) {
       showError(`Could not start draw: ${e.message}`)
@@ -502,7 +528,6 @@ function App() {
         return
       }
 
-      // Keep the real name hidden until the animation finishes
       const actualMatch = data[0].receiver_name
 
       const names = participants
@@ -537,7 +562,6 @@ function App() {
         }
       }
 
-      // Final name reveal
       setRollingName(actualMatch)
       setRevealCountdown(0)
 
@@ -617,8 +641,12 @@ function App() {
       return
     }
 
-    if (wishlistPrice && Number(wishlistPrice) < 0) {
-      showError('Price cannot be negative.')
+    if (
+      wishlistPrice !== '' &&
+      (!Number.isFinite(Number(wishlistPrice)) ||
+        Number(wishlistPrice) < 0)
+    ) {
+      showError('Please enter a valid gift price.')
       return
     }
 
@@ -631,7 +659,7 @@ function App() {
         participant_id: currentParticipant.id,
         name: wishlistName.trim(),
         store: wishlistStore.trim(),
-        price: wishlistPrice ? Number(wishlistPrice) : null,
+        price: wishlistPrice !== '' ? Number(wishlistPrice) : null,
         url: wishlistUrl.trim(),
         notes: wishlistNotes.trim()
       }
@@ -910,12 +938,32 @@ function App() {
 
               <div className="form-grid">
                 <label className="field">
+                  Currency
+                  <select
+                    value={eventCurrency}
+                    onChange={(e) => setEventCurrency(e.target.value)}
+                  >
+                    <option value="AED">🇦🇪 AED – UAE Dirham</option>
+                    <option value="GBP">🇬🇧 GBP – British Pound</option>
+                    <option value="INR">🇮🇳 INR – Indian Rupee</option>
+                  </select>
+                </label>
+
+                <label className="field">
                   Gift budget
                   <div className="input-prefix">
-                    <span>AED</span>
+                    <span>
+                      {eventCurrency === 'AED'
+                        ? 'AED'
+                        : eventCurrency === 'GBP'
+                          ? '£'
+                          : '₹'}
+                    </span>
+
                     <input
                       type="number"
                       min="0"
+                      step="0.01"
                       value={eventBudget}
                       onChange={(e) => setEventBudget(e.target.value)}
                     />
@@ -1041,7 +1089,9 @@ function App() {
               <div className="form-grid">
                 <div className="field">
                   Gift budget
-                  <h3>AED {currentEvent.budget ?? '—'}</h3>
+                  <h3>
+                    {formatCurrency(currentEvent.budget)}
+                  </h3>
                 </div>
 
                 <div className="field">
@@ -1261,10 +1311,11 @@ function App() {
                 </label>
 
                 <label className="field">
-                  Approximate price (AED)
+                  Approximate price ({currentEvent.currency || 'AED'})
                   <input
                     type="number"
                     min="0"
+                    step="0.01"
                     value={wishlistPrice}
                     onChange={(e) => setWishlistPrice(e.target.value)}
                     placeholder="e.g. 150"
@@ -1338,7 +1389,9 @@ function App() {
 
                         <small>
                           {item.store || 'No store specified'}
-                          {item.price != null ? ` · AED ${item.price}` : ''}
+                          {item.price != null
+                            ? ` · ${formatCurrency(item.price)}`
+                            : ''}
                         </small>
 
                         {item.url && (
@@ -1427,7 +1480,9 @@ function App() {
 
                             <small>
                               {item.store || 'No store specified'}
-                              {item.price != null ? ` · AED ${item.price}` : ''}
+                              {item.price != null
+                                ? ` · ${formatCurrency(item.price)}`
+                                : ''}
                             </small>
 
                             {item.url && (
