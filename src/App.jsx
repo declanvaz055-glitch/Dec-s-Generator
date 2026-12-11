@@ -769,7 +769,7 @@ function App() {
           <span className="brand-mark">
             <Gift size={22} />
           </span>
-          <span>holly <b>&</b> cheer</span>
+          <span>Dec’s <b>Secret</b> Santa</span>
         </a>
 
         <div className="top-note">
